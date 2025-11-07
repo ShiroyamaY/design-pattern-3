@@ -6,7 +6,9 @@ import (
 	"runtime"
 
 	"realestate/internal/core"
-	"realestate/model"
+	citymodel "realestate/model/city"
+	housemodel "realestate/model/house"
+	unitmodel "realestate/model/unit"
 )
 
 type callInfo struct{ where string }
@@ -18,70 +20,53 @@ func capture() callInfo {
 	return callInfo{where: ""}
 }
 
-type cityMut struct {
-	call    callInfo
-	id      string
-	name    string
-	country string
-}
-
-type houseMut struct {
-	call   callInfo
-	id     string
-	cityID string
-	street string
-	number string
-	attrs  map[string]string
-}
-
-type unitMut struct {
-	call    callInfo
-	id      string
-	houseID string
-	floor   int
-	rooms   int
-	areaM2  float64
-}
-
-type coreBuilder struct {
-	scope  Scope
+type builderData struct {
 	ids    core.IDGen
-	cities []cityMut
-	houses []houseMut
-	units  []unitMut
+	cities []*citymodel.Builder
+	houses []*housemodel.Builder
+	units  []*unitmodel.Builder
+}
+type coreBuilder struct {
+	scope Scope
+	data  *builderData
 }
 
 func newCore(scope Scope) *coreBuilder {
-	return &coreBuilder{scope: scope}
+	return &coreBuilder{scope: scope, data: &builderData{}}
 }
 
 func (builder *coreBuilder) City(name string, configure func(*CityConfig)) *coreBuilder {
-	city := cityMut{call: capture(), id: builder.ids.NextCity(), name: name, country: builder.scope.Country}
-	cityConfig := CityConfig{mutable: &city}
+	call := capture()
+	cityBuilder := citymodel.NewBuilder(builder.data.ids.NextCity(), call.where)
+	cityBuilder.Name(name)
+	cityBuilder.Country(builder.scope.Country)
+	cityConfig := CityConfig{builder: cityBuilder}
 	if configure != nil {
 		configure(&cityConfig)
 	}
-	builder.cities = append(builder.cities, city)
+	builder.data.cities = append(builder.data.cities, cityBuilder)
 	return builder
 }
 
 func (builder *coreBuilder) House(cityID string, configure func(*HouseConfig)) *coreBuilder {
-	house := houseMut{call: capture(), id: builder.ids.NextHouse(), cityID: cityID, attrs: map[string]string{}}
-	houseConfig := HouseConfig{mutable: &house}
+	call := capture()
+	houseBuilder := housemodel.NewBuilder(builder.data.ids.NextHouse(), cityID, call.where)
+	houseConfig := HouseConfig{builder: houseBuilder}
 	if configure != nil {
 		configure(&houseConfig)
 	}
-	builder.houses = append(builder.houses, house)
+	builder.data.houses = append(builder.data.houses, houseBuilder)
 	return builder
 }
 
 func (builder *coreBuilder) Unit(houseID string, configure func(*UnitConfig)) *coreBuilder {
-	unit := unitMut{call: capture(), id: builder.ids.NextUnit(), houseID: houseID}
-	unitConfig := UnitConfig{mutable: &unit}
+	call := capture()
+	unitBuilder := unitmodel.NewBuilder(builder.data.ids.NextUnit(), houseID, call.where)
+	unitConfig := UnitConfig{builder: unitBuilder}
 	if configure != nil {
 		configure(&unitConfig)
 	}
-	builder.units = append(builder.units, unit)
+	builder.data.units = append(builder.data.units, unitBuilder)
 	return builder
 }
 
@@ -90,30 +75,8 @@ func (builder *coreBuilder) InScope(scope Scope, configure func(*coreBuilder)) *
 		return builder
 	}
 
-	baseCities := len(builder.cities)
-	baseHouses := len(builder.houses)
-	baseUnits := len(builder.units)
-
 	child := *builder
 	child.scope = scope
-
-	child.cities = append([]cityMut{}, builder.cities...)
-	child.houses = append([]houseMut{}, builder.houses...)
-	child.units = append([]unitMut{}, builder.units...)
-
-	configure(&child)
-
-	if len(child.cities) > baseCities {
-		builder.cities = append(builder.cities, child.cities[baseCities:]...)
-	}
-	if len(child.houses) > baseHouses {
-		builder.houses = append(builder.houses, child.houses[baseHouses:]...)
-	}
-	if len(child.units) > baseUnits {
-		builder.units = append(builder.units, child.units[baseUnits:]...)
-	}
-
-	builder.ids = child.ids
 
 	return builder
 }
@@ -121,120 +84,89 @@ func (builder *coreBuilder) InScope(scope Scope, configure func(*coreBuilder)) *
 func (builder *coreBuilder) validate() core.Problems {
 	var problems core.Problems
 	cityExists := map[string]bool{}
-	for _, city := range builder.cities {
-		if city.name == "" {
-			problems.Add(city.call.where, city.id, "name", "empty")
-		}
-		if city.country == "" {
-			problems.Add(city.call.where, city.id, "country", "empty")
-		}
-		cityExists[city.id] = true
+	for _, cityBuilder := range builder.data.cities {
+		cityItem, cityProblems := cityBuilder.Build()
+		problems = append(problems, cityProblems...)
+		cityExists[cityItem.ID()] = true
 	}
 	houseExists := map[string]bool{}
-	for _, house := range builder.houses {
-		if !cityExists[house.cityID] {
-			problems.Add(house.call.where, house.id, "cityID", "unknown city id")
+	for _, houseBuilder := range builder.data.houses {
+		if !cityExists[houseBuilder.CityID()] {
+			problems.Add(houseBuilder.Where(), houseBuilder.ID(), "cityID", "unknown city id")
 		}
-		if house.street == "" || house.number == "" {
-			problems.Add(house.call.where, house.id, "address", "street and number required")
-		}
-		houseExists[house.id] = true
+		houseItem, houseProblems := houseBuilder.Build()
+		problems = append(problems, houseProblems...)
+		houseExists[houseItem.ID()] = true
 	}
-	for _, unit := range builder.units {
-		if !houseExists[unit.houseID] {
-			problems.Add(unit.call.where, unit.id, "houseID", "unknown house id")
+	for _, unitBuilder := range builder.data.units {
+		if !houseExists[unitBuilder.HouseID()] {
+			problems.Add(unitBuilder.Where(), unitBuilder.ID(), "houseID", "unknown house id")
 		}
-		if unit.rooms <= 0 {
-			problems.Add(unit.call.where, unit.id, "rooms", "must be > 0")
-		}
-		if unit.areaM2 <= 0 {
-			problems.Add(unit.call.where, unit.id, "areaM2", "must be > 0")
-		}
+		_, unitProblems := unitBuilder.Build()
+		problems = append(problems, unitProblems...)
 	}
 	return problems
 }
 
-func (builder *coreBuilder) freeze() (cities []model.City, houses []model.House, units []model.Unit) {
-	for _, city := range builder.cities {
-		cities = append(cities, model.NewCity(city.id, city.name, city.country))
+func (builder *coreBuilder) freeze() (cities []citymodel.City, houses []housemodel.House, units []unitmodel.Unit) {
+	for _, cityBuilder := range builder.data.cities {
+		cityItem, _ := cityBuilder.Build()
+		cities = append(cities, cityItem)
 	}
-	for _, house := range builder.houses {
-		address := model.NewAddress(house.street, house.number)
-		houses = append(houses, model.NewHouse(house.id, house.cityID, address, house.attrs))
+	for _, houseBuilder := range builder.data.houses {
+		houseItem, _ := houseBuilder.Build()
+		houses = append(houses, houseItem)
 	}
-	for _, unit := range builder.units {
-		units = append(units, model.NewUnit(unit.id, unit.houseID, unit.floor, unit.rooms, unit.areaM2))
+	for _, unitBuilder := range builder.data.units {
+		unitItem, _ := unitBuilder.Build()
+		units = append(units, unitItem)
 	}
 	return
 }
 
 func (builder *coreBuilder) CopyHouseAttrs(fromHouseID, toHouseID string, keys ...string) *coreBuilder {
-	sourceIndex := -1
-	destinationIndex := -1
-	for index := range builder.houses {
-		if builder.houses[index].id == fromHouseID {
-			sourceIndex = index
+	var source, destination *housemodel.Builder
+	for _, item := range builder.data.houses {
+		if item.ID() == fromHouseID {
+			source = item
+		} else if item.ID() == toHouseID {
+			destination = item
+		}
+		if source != nil && destination != nil {
+			break
 		}
 	}
-	for index := range builder.houses {
-		if builder.houses[index].id == toHouseID {
-			destinationIndex = index
-		}
-	}
-	if sourceIndex >= 0 && destinationIndex >= 0 {
-		if builder.houses[destinationIndex].attrs == nil {
-			builder.houses[destinationIndex].attrs = map[string]string{}
-		}
+	if source != nil && destination != nil {
+		values := source.Attrs()
 		if len(keys) == 0 {
-			for key, value := range builder.houses[sourceIndex].attrs {
-				builder.houses[destinationIndex].attrs[key] = value
+			for key, value := range values {
+				destination.Feature(key, value)
 			}
-		} else {
-			for _, key := range keys {
-				if value, found := builder.houses[sourceIndex].attrs[key]; found {
-					builder.houses[destinationIndex].attrs[key] = value
-				}
+			return builder
+		}
+		for _, key := range keys {
+			if value, found := values[key]; found {
+				destination.Feature(key, value)
 			}
 		}
 	}
 	return builder
 }
 
-type CityConfig struct{ mutable *cityMut }
+type CityConfig struct{ builder *citymodel.Builder }
 
-func (config *CityConfig) Country(country string) { config.mutable.country = country }
+func (config *CityConfig) Country(country string) { config.builder.Country(country) }
 
-type HouseConfig struct{ mutable *houseMut }
+type HouseConfig struct{ builder *housemodel.Builder }
 
-func (config *HouseConfig) Address(street, number string) {
-	config.mutable.street, config.mutable.number = street, number
-}
-func (config *HouseConfig) Feature(key, value string) {
-	if key == "" {
-		return
-	}
-	if config.mutable.attrs == nil {
-		config.mutable.attrs = map[string]string{}
-	}
-	config.mutable.attrs[key] = value
-}
+func (config *HouseConfig) Address(street, number string) { config.builder.Address(street, number) }
+func (config *HouseConfig) Feature(key, value string)     { config.builder.Feature(key, value) }
+func (config *HouseConfig) SizeAndRooms(size, rooms int)  { config.builder.SizeAndRooms(size, rooms) }
 
-func (config *HouseConfig) SizeAndRooms(size, rooms int) {
-	if size <= 0 || rooms <= 0 {
-		return
-	}
-	config.Feature("size_m2", fmt.Sprintf("%d", size))
-	config.Feature("rooms", fmt.Sprintf("%d", rooms))
-}
+type UnitConfig struct{ builder *unitmodel.Builder }
 
-type UnitConfig struct{ mutable *unitMut }
-
-func (config *UnitConfig) Floor(value int) {
-	config.mutable.floor = value
-}
-func (config *UnitConfig) Rooms(value int) {
-	config.mutable.rooms = value
-}
+func (config *UnitConfig) Floor(value int) { config.builder.Floor(value) }
+func (config *UnitConfig) Rooms(value int) { config.builder.Rooms(value) }
 func (config *UnitConfig) AreaM2(value float64) {
-	config.mutable.areaM2 = value
+	config.builder.AreaM2(value)
 }

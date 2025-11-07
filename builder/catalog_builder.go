@@ -57,7 +57,6 @@ func (builder *CatalogBuilder) Build() (Result, core.Problems) {
 	problems := builder.core.validate()
 	cities, houses, units := builder.core.freeze()
 
-	// extra validation rules for this variant
 	for _, house := range houses {
 		if len(house.Attrs()) == 0 {
 			problems.Add("", house.ID(), "attrs", "at least one attribute required")

@@ -17,7 +17,7 @@ func main() {
 }
 
 func overview() {
-	fmt.Println("== Overview")
+	fmt.Println("Overview")
 	fmt.Println("- Fluent builder: chain City/House/Unit with delegate configuration")
 	fmt.Println("- Scope pattern: shared settings (country/currency/default city)")
 	fmt.Println("- Encapsulation: access via *Config types; coupled rule SizeAndRooms")
@@ -40,7 +40,7 @@ func demoFluentAndScope() {
 	jsonBuilder.House("C1", func(houseConfig *builder.HouseConfig) {
 		houseConfig.Address("Main", "1A")
 		houseConfig.Feature("type", "brick")
-		houseConfig.SizeAndRooms(120, 4) // coupled rule: size and rooms set together
+		houseConfig.SizeAndRooms(120, 4)
 	})
 
 	jsonBuilder.Unit("H1", func(unitConfig *builder.UnitConfig) {
@@ -68,11 +68,11 @@ func demoFluentAndScope() {
 }
 
 func demoHighLevelOps() {
-	fmt.Println("== High-level operations (copy attributes)")
+	fmt.Println("High-level operations (copy attributes)")
 	scope := builder.Scope{}.WithCountry("UA")
 	jsonBuilder := builder.NewJSONBuilder(scope)
 
-	jsonBuilder.City("Kyiv", nil)                                    // C1
+	jsonBuilder.City("Kyiv", nil) // C1
 	jsonBuilder.House("C1", func(houseConfig *builder.HouseConfig) { // H1
 		houseConfig.Address("Main", "1A")
 		houseConfig.Feature("insulation", "A+")
@@ -98,7 +98,7 @@ func demoHighLevelOps() {
 }
 
 func demoAbstractBuilders() {
-	fmt.Println("== Abstract builders (ProjectBuilder interface)")
+	fmt.Println("Abstract builders (ProjectBuilder interface)")
 	buildProject := func(projectBuilder builder.ProjectBuilder) {
 		projectBuilder.City("CityA", nil)
 		projectBuilder.House("C1", func(houseConfig *builder.HouseConfig) {
@@ -126,13 +126,13 @@ func demoAbstractBuilders() {
 }
 
 func demoValidationAggregation() {
-	fmt.Println("== Aggregated validation with call-site")
+	fmt.Println("Aggregated validation with call-site")
 	catalogBuilder := builder.NewCatalogBuilder(builder.Scope{})
 	catalogBuilder.City("", nil) // empty name
 	catalogBuilder.House("C999", func(houseConfig *builder.HouseConfig) { /* missing address */ })
 	catalogBuilder.Unit("H999", func(unitConfig *builder.UnitConfig) {
 		unitConfig.Rooms(0)
-		unitConfig.AreaM2(10) /* < 15 for CatalogBuilder */
+		unitConfig.AreaM2(10)
 	})
 
 	_, problems := catalogBuilder.Build()
@@ -143,7 +143,7 @@ func demoValidationAggregation() {
 }
 
 func demoImmutableOnly() {
-	fmt.Println("== Immutable-only builder")
+	fmt.Println("Immutable-only builder")
 	project := immut.NewProject().
 		City("Kyiv", "UA").
 		House("C1", "Main", "1A", map[string]string{"type": "brick"}).
